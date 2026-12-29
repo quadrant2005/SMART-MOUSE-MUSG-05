@@ -27,3 +27,6 @@ screencaps/
 
 # keep the import libraries the build needs
 !SRC/deps/libs/*.lib
+
+# release zips (upload these on the GitHub Releases page instead)
+RELEASE_BUILD/
