@@ -1,0 +1,21 @@
+Microsoft Visual Studio Solution File, Format Version 11.00
+# Visual C++ Express Edition
+VisualStudioVersion = 10.0.40219.1
+MinimumVisualStudioVersion = 10.0.40219.1
+Project("{8BC9CEB8-8B8A-4F91-B3E9-C5D6066E793C}") = "OemDRV", "OemDRV.vcxproj", "{3B2A1C4D-8F6E-4C2A-9D10-4E5F6A7B8C9D}"
+EndProject
+Global
+	GlobalSection(SolutionConfigurationPlatforms) = preSolution
+		Debug|Win32 = Debug|Win32
+		Release|Win32 = Release|Win32
+	EndGlobalSection
+	GlobalSection(ProjectConfigurationPlatforms) = postSolution
+		{3B2A1C4D-8F6E-4C2A-9D10-4E5F6A7B8C9D}.Debug|Win32.ActiveCfg = Debug|Win32
+		{3B2A1C4D-8F6E-4C2A-9D10-4E5F6A7B8C9D}.Debug|Win32.Build.0 = Debug|Win32
+		{3B2A1C4D-8F6E-4C2A-9D10-4E5F6A7B8C9D}.Release|Win32.ActiveCfg = Release|Win32
+		{3B2A1C4D-8F6E-4C2A-9D10-4E5F6A7B8C9D}.Release|Win32.Build.0 = Release|Win32
+	EndGlobalSection
+	GlobalSection(SolutionProperties) = preSolution
+		HideSolutionNode = FALSE
+	EndGlobalSection
+EndGlobal

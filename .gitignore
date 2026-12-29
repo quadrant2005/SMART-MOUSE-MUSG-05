@@ -1,0 +1,28 @@
+# build output
+*.obj
+*.exe
+*.pdb
+*.ilk
+*.idb
+*.lib.bak
+out/
+obj/
+
+# Visual Studio
+*.suo
+*.sdf
+*.user
+*.opensdf
+ipch/
+.vs/
+
+# runtime data and logs (personal settings, macros, profiles)
+SRC/Data/
+oemdrv_log.txt
+musgwatch_log.txt
+musg05_backup_*/
+hidprobe_out*/
+screencaps/
+
+# keep the import libraries the build needs
+!SRC/deps/libs/*.lib
