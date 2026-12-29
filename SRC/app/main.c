@@ -189,7 +189,7 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR cmdLine, int nShow)
     HANDLE  h_mutex = NULL;
     int     rc      = 0;
 
-    (void)hInst; (void)hPrev; (void)cmdLine; (void)nShow;
+    (void)hInst; (void)hPrev; (void)nShow;
 
     GetModuleFileNameA(NULL, g_app.base_dir, MAX_PATH);
     { char *sl = strrchr(g_app.base_dir, '\\'); if (sl) *sl = '\0'; }
@@ -198,8 +198,15 @@ int WINAPI WinMain(HINSTANCE hInst, HINSTANCE hPrev, LPSTR cmdLine, int nShow)
     /* single instance: OEMDRV_BEIYING_MS_MUTEX (text.xml <tc_mutex>)        */
     h_mutex = CreateMutexA(NULL, FALSE, MUTEX_NAME);
     if (GetLastError() == ERROR_ALREADY_EXISTS) {
-        MessageBoxA(NULL, "MUSG-05 Gaming Mouse is already running.",
-                    APP_TITLE, MB_OK | MB_ICONINFORMATION);
+        /* already running (possibly hidden in the tray): bring that window forward */
+        HWND other = FindWindowA("OemDrvSkinMain", NULL);
+        if (other && !(cmdLine && strstr(cmdLine, "/tray"))) {
+            AllowSetForegroundWindow(ASFW_ANY);
+            PostMessageA(other, WM_APP + 11, 0, 0);          /* WM_SHOWME */
+        } else if (!other) {
+            MessageBoxA(NULL, "MUSG-05 Gaming Mouse is already running.",
+                        APP_TITLE, MB_OK | MB_ICONINFORMATION);
+        }
         return 0;
     }
 

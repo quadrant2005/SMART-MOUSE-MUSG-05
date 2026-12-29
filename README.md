@@ -34,6 +34,10 @@ The README has two halves:
 | **Profiles** | 7 profile buttons. Each is a local preset of rate, DPI stages, colours, LED mode and the Windows settings. Right-click a profile button to rename it |
 | **Live button circles** | Each button has a status circle that lights while the button is physically pressed. Handy for spotting a dead switch |
 | **On-screen DPI pop-up** | Shows the current stage and DPI when you change it |
+| **System tray** | Tray icon with the tooltip "MUSG-05 Gaming Mouse". Double-click it (or right-click > Configuration) to open the window; right-click > About shows version, build date and compatibility; right-click > Exit quits. The window's close button hides it to the tray, so Run program buttons and the live button circles keep working |
+| **Support page** | Buttons for the project's GitHub page, a Support box (project links; more details to come) and the About box, plus the app name, version and build above them |
+| **Version display** | The version number sits beside the top-left screw on every page |
+| **Start with Windows** | Tick "Start with Windows (in the tray)" on the Main page. The program then starts hidden in the tray at log-on |
 | **Window** | Always on top (over the taskbar), full screen (F11, the maximise button or a double-click on the title), drag to move |
 | **Portable** | All settings live in a `Data\` folder next to the program |
 
@@ -42,15 +46,16 @@ The README has two halves:
 1. Put the exe where you like, with the `assets\` folder (skins, `Cfg.ini`, `text.xml`, icon) next to it or up to four folders above it. The app only looks inside `assets\`.
 2. **Close the original MUSG-05 app.** Only one program should talk to the mouse at a time.
 3. Run `OemDRV_new.exe`. The title area shows whether the mouse was found. If it says "Mouse offline", check the cable, then restart the app.
-4. Change settings. **Nothing is sent to the mouse until you press Apply.** Cancel reloads the mouse's current settings. Restore loads defaults (still not sent until you press Apply).
-5. Apply writes the config and button table, reads them back and compares them. The message at the bottom says "saved ... and verified" when the mouse really holds your settings.
+4. The close button (X) hides the program to the system tray, next to the clock. Double-click the tray icon to bring it back, or right-click it and choose **Exit** to close the program for good.
+5. Change settings. **Nothing is sent to the mouse until you press Apply.** Cancel reloads the mouse's current settings. Restore loads defaults (still not sent until you press Apply).
+6. Apply writes the config and button table, reads them back and compares them. The message at the bottom says "saved ... and verified" when the mouse really holds your settings.
 
 ### Pages
 
 - **Main:** the seven buttons on the left (click a button to open its menu), and report rate, pointer speed, scroll speed and double-click speed on the right.
 - **Advanced:** DPI stages (enable box, colour swatch, slider) and the LED section.
 - **Macro:** the macro editor.
-- **Support:** build information.
+- **Support:** GitHub, Support and About buttons.
 
 ### Run program
 
@@ -120,7 +125,7 @@ On the **Main** tab click a button, choose **Macro**, pick it from the list, the
 | File (in `Data\` next to the exe) | Contents |
 |---|---|
 | `profiles.ini` | The 7 profile presets and their labels |
-| `settings.ini` | Window options (always on top) |
+| `settings.ini` | Window options (always on top, one-time tray hint shown) |
 | `macros.ini` | Your macros, and which macro is on which button |
 | `runprogram.ini` | The program path for each "Run program" button |
 | `keytable_before_apply.bin` | Safety copy of the mouse's key table taken just before every key write |
@@ -198,6 +203,14 @@ Key design points:
 - **Read-modify-write, then read back.** The config blob and key table are read (key table: two identical reads), patched in memory, written, read again and compared byte for byte. A mismatch is reported.
 - **No assumptions about unknown bytes.** Only fields that are decoded get patched. Everything else is written back exactly as read.
 - **Single source file for the UI.** `ui_skin.c` is large on purpose: it owns all the statics (draft, key arrays, macro list) so there is no cross-module state.
+
+### Tray icon, startup and About (ui_skin.c)
+
+- `tray_add()` registers a `Shell_NotifyIconA` icon (callback `WM_APP+10`, tooltip = `APP_TITLE`). It re-registers on the `TaskbarCreated` broadcast, so it survives an Explorer restart, and retries every 3 s (10 times) if Explorer isn't ready at log-on.
+- Double-click: `show_main()`. Right-click: a native popup menu (Configuration, About, Exit).
+- Close button / Alt+F4 / `WM_CLOSE` call `hide_to_tray()`; only the tray's Exit sets `g_quit` and destroys the window. If no tray icon could be created, close exits as before.
+- `/tray` on the command line starts hidden. A second launch finds the running window (`OemDrvSkinMain`) and posts `WM_APP+11` to show it (unless it was itself started with `/tray`).
+- About box: owner-drawn window class `OemDrvAbout` (GradientFill header, custom OK button). OS name and build come from `RtlGetVersion` (so it is not fooled by compatibility shims), 64-bit detection from `IsWow64Process`. Version is `CLONE_VER`; the build stamp comes from `__DATE__`/`__TIME__`.
 
 ## 9. Device access (`hiddev.c`)
 
@@ -378,7 +391,9 @@ Button4=Hello
 
 **`runprogram.ini`**: `[Run] Button1=C:\path\to\program.exe` (one line per button).
 
-**`settings.ini`**: `[UI] topmost=1`.
+**`settings.ini`**: `[UI] topmost=1`, `trayhint=1` (set once the first-hide balloon has been shown).
+
+**Windows startup entry** (not in `Data\`): `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, value `MUSG-05 Gaming Mouse` = `"<path to exe>" /tray`. It is added and removed by the checkbox. The checkbox shows ticked only if the stored path matches the running exe, so moving the folder simply shows it unticked.
 
 ## 15. Building
 
@@ -427,7 +442,7 @@ How the macro format was found: create a macro with known keys and timings in th
 
 - Hardware tests for Fire key, Key combination, profiles 6 and 7, counts above 9, and the exact long-delay threshold.
 - Compile once with MSVC 2010.
-- The Support page is a placeholder.
+- The Support box text is a placeholder until the final support details are decided.
 - Fields still not decoded: the other key-table blocks (0x429, 0x451), the vendor input events in detail, and the "rate" feature report (not present on this mouse).
 - Possible later features: macro import/export, copying `.mck` files from the original app, per-profile button assignments.
 

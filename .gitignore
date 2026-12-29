@@ -21,6 +21,7 @@ SRC/Data/
 oemdrv_log.txt
 musgwatch_log.txt
 musg05_backup_*/
+BACKUP_*/
 hidprobe_out*/
 screencaps/
 

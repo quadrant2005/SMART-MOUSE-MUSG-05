@@ -18,9 +18,13 @@
 #include <stdio.h>
 #include <string.h>
 #include <commdlg.h>
+#include <shellapi.h>
 #include "oemdrv.h"
 #include "protocol.h"
 #include "skin.h"
+
+#define CLONE_VER    "1.2.0"
+#define GITHUB_URL   "https://github.com/quadrant2005/SMART-MOUSE-MUSG-05"
 
 #define WIN_W 992
 #define WIN_H 694
@@ -70,7 +74,7 @@ enum {
     C_CB_TIME4, C_CB_FX2, C_CB_FX2P,
     C_M_NEW, C_M_DEL1, C_M_MOD, C_M_DEL2, C_M_REC, C_MK_AUTO,
     C_MR0, C_MR1, C_MR2, C_MCB_INS, C_MTIMES,
-    C_MAX, C_CK_TOP,
+    C_MAX, C_CK_TOP, C_CK_START, C_SUP_GH, C_SUP_HELP, C_SUP_ABOUT,
     C_SW0, C_SW1, C_SW2, C_SW3,
     C_COUNT
 };
@@ -101,6 +105,10 @@ static void define_controls(void)
     def(C_EXIT, K_SYS, -1, 916, 11, 22, 22);
     def(C_MAX,  K_SYS, -1, 862, 11, 22, 22);
     def(C_CK_TOP, K_CHECK, P_MAIN, 60, 520, 270, 20);
+    def(C_CK_START, K_CHECK, P_MAIN, 60, 546, 270, 20);
+    def(C_SUP_GH,    K_KEY, P_SUP, 800, 470, 134, 30);
+    def(C_SUP_HELP,  K_KEY, P_SUP, 800, 508, 134, 30);
+    def(C_SUP_ABOUT, K_KEY, P_SUP, 800, 546, 134, 30);
     for (i = 0; i < N_PROF; i++) def(C_PROF0 + i, K_PROF, -1, 70 + 126 * i, 599, 103, 34);
     for (i = 0; i < 3; i++) def(C_RESTORE + i, K_FOOT, -1, 715 + 77 * i, 646, 77, 40);
 
@@ -173,6 +181,18 @@ static int    hot = -1, down = -1, drag = -1, open_cb = -1, tracking = 0;
 static char   msg[200];
 static int    g_full = 0, g_top = 1;             /* full screen / always-on-top */
 static RECT   g_restore;
+static int    g_startup = 0;                      /* Windows startup entry present */
+static HFONT mkfont(int h, int bold);
+static void  about_show(void);
+static void  support_show(void);
+static void  open_url(const char *url);
+static int   startup_get(void);
+static void  hide_to_tray(void);
+static void  show_main(void);
+static void  tray_menu(void);
+static void  tray_add(void);
+static void  tray_remove(void);
+static int   startup_set(int on);
 static double g_sc = 1.0;                         /* client -> logical scale     */
 static int    g_ox = 0, g_oy = 0, g_dw = WIN_W, g_dh = WIN_H;
 
@@ -199,6 +219,7 @@ static void settings_load(void)
     char path[MAX_PATH];
     set_path(path, sizeof(path));
     g_top = GetPrivateProfileIntA("UI", "topmost", 1, path) ? 1 : 0;   /* default ON */
+    g_startup = startup_get();
 }
 
 static void settings_save(void)
@@ -922,6 +943,21 @@ static void draw_hslider(HDC dc, int id, int y, int n)
     skin_ctr(dc, SK_SLIDER, tx, y);
 }
 
+/* "Build 20261229.1442" -- from the compile date/time */
+static const char *build_stamp(void)
+{
+    static char bn[40];
+    if (!bn[0]) {
+        static const char *mo = "JanFebMarAprMayJunJulAugSepOctNovDec";
+        const char *dt = __DATE__, *tm = __TIME__;
+        int mi = 0, k;
+        for (k = 0; k < 12; k++) if (strncmp(dt, mo + k * 3, 3) == 0) mi = k + 1;
+        sprintf(bn, "Build %.4s%02d%02d.%.2s%.2s", dt + 7, mi,
+                (dt[4] == ' ' ? dt[5] - '0' : (dt[4] - '0') * 10 + dt[5] - '0'), tm, tm + 3);
+    }
+    return bn;
+}
+
 static void paint_common(HDC dc)
 {
     static const char *tabtag[4] = { "tc_page1", "tc_page2", "tc_page3", "tc_page4" };
@@ -930,6 +966,7 @@ static void paint_common(HDC dc)
     int i;
 
     skin_draw(dc, &sk[SK_FRAME], 0, 0);
+    T(dc, f_b12, RGB(214, 150, 125), 56, 25, 0, "Version " CLONE_VER);      /* right of the top-left screw */
     skin_draw(dc, &sk[cur_page == P_MAIN ? SK_BG_KEY : (cur_page == P_SUP ? SK_BG_SUP : SK_BG_BK)], 37, 93);
 
     skin_ctr(dc, down == C_MIN && hot == C_MIN ? SK_MIN_D : (hot == C_MIN ? SK_MIN_O : SK_MIN_N), 900, 22);
@@ -988,24 +1025,12 @@ static void paint_common(HDC dc)
         r.left = 52; r.top = 660; r.right = 349; r.bottom = 682;
         SetBkMode(dc, TRANSPARENT); SetTextColor(dc, RGB(200, 200, 205));
         old = SelectObject(dc, f_lbl);
-        DrawTextA(dc, msg[0] ? msg : lab("tc_version", "Driver version:  1.0.8 MUSG-05 Gaming Mouse"), -1, &r,
+        DrawTextA(dc, msg[0] ? msg : "MUSG-05 Gaming Mouse settings utility", -1, &r,
                   DT_LEFT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
         /* build stamp, right-aligned in the footer, dimmer than the version */
-        {
-            static char bn[40];
-            if (!bn[0]) {
-                static const char *mo = "JanFebMarAprMayJunJulAugSepOctNovDec";
-                const char *dt = __DATE__;          /* "Dec 29 2026" */
-                const char *tm = __TIME__;          /* "04:42:23"    */
-                int mi = 0, k;
-                for (k = 0; k < 12; k++) if (strncmp(dt, mo + k * 3, 3) == 0) mi = k + 1;
-                sprintf(bn, "Build %.4s%02d%02d.%.2s%.2s", dt + 7, mi,
-                        (dt[4] == ' ' ? dt[5] - '0' : (dt[4] - '0') * 10 + dt[5] - '0'), tm, tm + 3);
-            }
-            r.left = 440; r.right = 700;
-            SetTextColor(dc, RGB(120, 124, 132));
-            DrawTextA(dc, bn, -1, &r, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
-        }
+        r.left = 440; r.right = 700;
+        SetTextColor(dc, RGB(120, 124, 132));
+        DrawTextA(dc, build_stamp(), -1, &r, DT_RIGHT | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX);
         SelectObject(dc, old);
     }
 }
@@ -2340,6 +2365,8 @@ static void paint_main(HDC dc)
 
     draw_checkbox(dc, C_CK_TOP, g_top, 70, 530);
     T(dc, f_val, CLR_VAL, 87, 530, 0, "Always on top (over taskbar)");
+    draw_checkbox(dc, C_CK_START, g_startup, 70, 556);
+    T(dc, f_val, CLR_VAL, 87, 556, 0, "Start with Windows (in the tray)");
     T(dc, f_lbl, CLR_LBL, 646, 177, 0, lab("tc_adv_str6", "Report rate"));
     draw_hslider(dc, C_S_RATE, 205, 4);
     sprintf(t, "%d Hz", rate_hz[d.rate_i]);
@@ -2467,12 +2494,28 @@ static void paint_macro(HDC dc)
     draw_combo(dc, C_MCB_INS, "Insert...");
 }
 
+static void paint_support(HDC dc)
+{
+    static const char *cap[3] = { "GitHub", "Support", "About" };
+    int i;
+    T(dc, f_b14, CLR_VAL, 934, 392, 2, APP_TITLE);
+    T(dc, f_lbl, RGB(214, 150, 125), 934, 414, 2, "Settings utility  -  Version " CLONE_VER);
+    T(dc, f_lbl, RGB(170, 170, 176), 934, 433, 2, build_stamp());
+    T(dc, f_lbl, RGB(170, 170, 176), 934, 452, 2, "Free and open source");
+    for (i = 0; i < 3; i++) {
+        int id = C_SUP_GH + i, s = (down == id && hot == id) ? SK_BTN_D : (hot == id ? SK_BTN_O : SK_BTN_N);
+        skin_draw(dc, &sk[s], ctl[id].x, ctl[id].y);
+        T(dc, f_b12, btn_color(id), ctl[id].x + 67, ctl[id].y + 15, 1, cap[i]);
+    }
+}
+
 static void paint_all(HDC dc)
 {
     paint_common(dc);
     if (cur_page == P_MAIN)       paint_main(dc);
     else if (cur_page == P_ADV)   paint_adv(dc);
     else if (cur_page == P_MACRO) paint_macro(dc);
+    else if (cur_page == P_SUP)   paint_support(dc);
 }
 
 /* ---- interaction ------------------------------------------------------------------ */
@@ -2510,11 +2553,378 @@ static void do_apply(void)
     else set_msg(why);
 }
 
+/* ==== system tray icon, "start with Windows", About box =====================
+ * The tray icon is always present while the program runs.  The window's close
+ * button hides the window to the tray; "Exit" in the tray menu quits for real.
+ * Started with the /tray argument (what the Windows startup entry uses) the
+ * program starts hidden in the tray.                                          */
+#define WM_TRAY          (WM_APP + 10)
+#define WM_SHOWME        (WM_APP + 11)
+#define IDM_TRAY_CONFIG  9001
+#define IDM_TRAY_ABOUT   9002
+#define IDM_TRAY_EXIT    9003
+#define RUN_KEY          "Software\\Microsoft\\Windows\\CurrentVersion\\Run"
+#define RUN_VALUE        "MUSG-05 Gaming Mouse"
+
+static NOTIFYICONDATAA g_nid;
+static int   g_tray_on = 0, g_quit = 0, g_start_tray = 0, g_tray_try = 0;
+static UINT  g_wm_taskbar = 0;
+static HICON g_ico_tray = NULL;
+static char  g_icon_path[MAX_PATH];
+
+static void startup_expect(char *out, int n)
+{
+    char exe[MAX_PATH];
+    GetModuleFileNameA(NULL, exe, MAX_PATH);
+    _snprintf(out, n, "\"%s\" /tray", exe);
+    out[n - 1] = '\0';
+}
+
+static int startup_get(void)
+{
+    HKEY k; char have[MAX_PATH + 16], want[MAX_PATH + 16]; DWORD n = sizeof(have), ty = 0; int ok = 0;
+    if (RegOpenKeyExA(HKEY_CURRENT_USER, RUN_KEY, 0, KEY_READ, &k) != ERROR_SUCCESS) return 0;
+    if (RegQueryValueExA(k, RUN_VALUE, NULL, &ty, (LPBYTE)have, &n) == ERROR_SUCCESS && ty == REG_SZ) {
+        have[sizeof(have) - 1] = '\0';
+        startup_expect(want, sizeof(want));
+        ok = (lstrcmpiA(have, want) == 0);
+    }
+    RegCloseKey(k);
+    return ok;
+}
+
+static int startup_set(int on)
+{
+    HKEY k; int ok = 0;
+    if (RegOpenKeyExA(HKEY_CURRENT_USER, RUN_KEY, 0, KEY_SET_VALUE, &k) != ERROR_SUCCESS) return 0;
+    if (on) {
+        char v[MAX_PATH + 16];
+        startup_expect(v, sizeof(v));
+        ok = (RegSetValueExA(k, RUN_VALUE, 0, REG_SZ, (const BYTE *)v, (DWORD)lstrlenA(v) + 1) == ERROR_SUCCESS);
+    } else {
+        LONG r = RegDeleteValueA(k, RUN_VALUE);
+        ok = (r == ERROR_SUCCESS || r == ERROR_FILE_NOT_FOUND);
+    }
+    RegCloseKey(k);
+    return ok;
+}
+
+static void tray_add(void)
+{
+    memset(&g_nid, 0, sizeof(g_nid));
+    g_nid.cbSize = sizeof(g_nid);
+    g_nid.hWnd = g_hwnd;
+    g_nid.uID = 1;
+    g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+    g_nid.uCallbackMessage = WM_TRAY;
+    g_nid.hIcon = g_ico_tray ? g_ico_tray : LoadIcon(NULL, IDI_APPLICATION);
+    lstrcpynA(g_nid.szTip, APP_TITLE, sizeof(g_nid.szTip));
+    g_tray_on = Shell_NotifyIconA(NIM_ADD, &g_nid) ? 1 : 0;
+}
+
+static void tray_remove(void)
+{
+    if (g_tray_on) { Shell_NotifyIconA(NIM_DELETE, &g_nid); g_tray_on = 0; }
+}
+
+static void tray_balloon_once(void)
+{
+    char path[MAX_PATH];
+    set_path(path, sizeof(path));
+    if (!g_tray_on || GetPrivateProfileIntA("UI", "trayhint", 0, path)) return;
+    g_nid.uFlags = NIF_INFO;
+    lstrcpynA(g_nid.szInfoTitle, APP_TITLE, sizeof(g_nid.szInfoTitle));
+    lstrcpynA(g_nid.szInfo, "Still running in the system tray. Double-click the icon to open it again, "
+                            "or right-click it and choose Exit to close the program.", sizeof(g_nid.szInfo));
+    g_nid.dwInfoFlags = NIIF_INFO;
+    Shell_NotifyIconA(NIM_MODIFY, &g_nid);
+    g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
+    CreateDirectoryA(g->data_dir, NULL);
+    WritePrivateProfileStringA("UI", "trayhint", "1", path);
+}
+
+static void show_main(void)
+{
+    if (!g_hwnd) return;
+    if (IsIconic(g_hwnd)) ShowWindow(g_hwnd, SW_RESTORE); else ShowWindow(g_hwnd, SW_SHOW);
+    apply_topmost();
+    SetForegroundWindow(g_hwnd);
+    InvalidateRect(g_hwnd, NULL, FALSE);
+}
+
+static void hide_to_tray(void)
+{
+    if (!g_tray_on) { g_quit = 1; DestroyWindow(g_hwnd); return; }   /* no tray: close really exits */
+    ShowWindow(g_hwnd, SW_HIDE);
+    tray_balloon_once();
+}
+
+static void quit_app(void)
+{
+    if (!IsWindowEnabled(g_hwnd)) { show_main(); return; }           /* a dialog is open: finish it first */
+    g_quit = 1;
+    DestroyWindow(g_hwnd);
+}
+
+/* ---- About box ---------------------------------------------------------- */
+#define AB_W        560
+static int ab_h = 520, ab_kind = 0;              /* kind 0 = About, 1 = Support */
+static RECT ab_link[3];
+static int ab_lhot = -1;
+static const char *ab_link_txt[3] = { "github.com/quadrant2005/SMART-MOUSE-MUSG-05", "github.com/quadrant2005/SMART-MOUSE-MUSG-05/issues", "github.com/quadrant2005/SMART-MOUSE-MUSG-05/releases" };
+static const char *ab_link_url[3] = { GITHUB_URL, GITHUB_URL "/issues", GITHUB_URL "/releases" };
+static const char *ab_link_lbl[3] = { "Project page", "Report a problem", "Downloads" };
+static const char *ab_lbl[8] = { "Version", "Build", "Compiler", "Architecture", "Mouse", "Running on", "Compatible with", "Settings folder" };
+static char   ab_val[8][MAX_PATH + 8];
+static int    ab_done = 0, ab_hot = 0, ab_mouse_ok = 0;
+static HICON  ab_icon = NULL;
+static HFONT  ab_f_t, ab_f_s, ab_f_l, ab_f_v, ab_f_n;
+static RECT   ab_btn;
+
+static void ab_os(char *out, int n)
+{
+    typedef LONG (WINAPI *RtlGetVersion_t)(OSVERSIONINFOEXW *);
+    typedef BOOL (WINAPI *IsWow64_t)(HANDLE, PBOOL);
+    OSVERSIONINFOEXW vi; RtlGetVersion_t rv; IsWow64_t w64; BOOL wow = FALSE;
+    const char *name; char nm[40], bits[16];
+    HMODULE nt = GetModuleHandleA("ntdll.dll"), k32 = GetModuleHandleA("kernel32.dll");
+    memset(&vi, 0, sizeof(vi)); vi.dwOSVersionInfoSize = sizeof(vi);
+    rv = nt ? (RtlGetVersion_t)GetProcAddress(nt, "RtlGetVersion") : NULL;
+    if (!rv || rv(&vi) != 0) { _snprintf(out, n, "Windows (version unknown)"); out[n - 1] = '\0'; return; }
+    if (vi.dwMajorVersion == 10 && vi.dwBuildNumber >= 22000) name = "Windows 11";
+    else if (vi.dwMajorVersion == 10) name = "Windows 10";
+    else if (vi.dwMajorVersion == 6 && vi.dwMinorVersion == 3) name = "Windows 8.1";
+    else if (vi.dwMajorVersion == 6 && vi.dwMinorVersion == 2) name = "Windows 8";
+    else if (vi.dwMajorVersion == 6 && vi.dwMinorVersion == 1) name = "Windows 7";
+    else { _snprintf(nm, sizeof(nm), "Windows %lu.%lu", (unsigned long)vi.dwMajorVersion, (unsigned long)vi.dwMinorVersion); nm[sizeof(nm) - 1] = '\0'; name = nm; }
+    w64 = k32 ? (IsWow64_t)GetProcAddress(k32, "IsWow64Process") : NULL;
+    if (w64) w64(GetCurrentProcess(), &wow);
+    strcpy(bits, wow ? "64-bit" : "32-bit");
+    _snprintf(out, n, "%s %s (build %lu)", name, bits, (unsigned long)vi.dwBuildNumber);
+    out[n - 1] = '\0';
+}
+
+static void ab_fill(void)
+{
+    static const char *mo = "JanFebMarAprMayJunJulAugSepOctNovDec";
+    const char *dt = __DATE__, *tm = __TIME__;
+    int mi = 0, k, day;
+    for (k = 0; k < 12; k++) if (strncmp(dt, mo + k * 3, 3) == 0) mi = k + 1;
+    day = (dt[4] == ' ') ? dt[5] - '0' : (dt[4] - '0') * 10 + dt[5] - '0';
+    sprintf(ab_val[0], "%s", CLONE_VER);
+    sprintf(ab_val[1], "%.4s%02d%02d.%.2s%.2s   (%d %.3s %.4s, %.5s)", dt + 7, mi, day, tm, tm + 3, day, dt, dt + 7, tm);
+#ifdef _MSC_VER
+    sprintf(ab_val[2], "Microsoft Visual C++ (MSC %d), plain C89", _MSC_VER);
+#else
+    sprintf(ab_val[2], "GCC %s (MinGW), plain C89", __VERSION__);
+#endif
+    sprintf(ab_val[3], "32-bit (x86) native Win32 program");
+    ab_mouse_ok = (g && g->dev.found) ? 1 : 0;
+    if (ab_mouse_ok) sprintf(ab_val[4], "Connected  (USB VID %04X, PID %04X)", OEM_VID, OEM_PID);
+    else             sprintf(ab_val[4], "Not connected");
+    ab_os(ab_val[5], sizeof(ab_val[5]));
+    sprintf(ab_val[6], "Windows 7, 8, 8.1, 10 and 11 (32-bit and 64-bit)");
+    _snprintf(ab_val[7], sizeof(ab_val[7]), "%s", (g && g->data_dir[0]) ? g->data_dir : "-");
+    ab_val[7][sizeof(ab_val[7]) - 1] = '\0';
+}
+
+static void ab_text(HDC dc, HFONT f, COLORREF c, int x, int y, int w, int h, UINT fl, const char *s)
+{
+    RECT r; HGDIOBJ old;
+    r.left = x; r.top = y; r.right = x + w; r.bottom = y + h;
+    SetBkMode(dc, TRANSPARENT); SetTextColor(dc, c);
+    old = SelectObject(dc, f);
+    DrawTextA(dc, s, -1, &r, fl | DT_NOPREFIX);
+    SelectObject(dc, old);
+}
+
+static void ab_paint(HDC dc)
+{
+    TRIVERTEX tv[2]; GRADIENT_RECT gr; RECT r; HBRUSH br; int i, y;
+    const COLORREF BG = RGB(14, 14, 16), ACC = RGB(255, 96, 32);
+
+    r.left = 0; r.top = 0; r.right = AB_W; r.bottom = ab_h;
+    br = CreateSolidBrush(BG); FillRect(dc, &r, br); DeleteObject(br);
+
+    /* header band: deep red fading to the window colour */
+    tv[0].x = 0;    tv[0].y = 0;  tv[0].Red = 0x5A00; tv[0].Green = 0x0E00; tv[0].Blue = 0x0A00; tv[0].Alpha = 0;
+    tv[1].x = AB_W; tv[1].y = 96; tv[1].Red = 0x0E00; tv[1].Green = 0x0E00; tv[1].Blue = 0x1000; tv[1].Alpha = 0;
+    gr.UpperLeft = 0; gr.LowerRight = 1;
+    GradientFill(dc, tv, 2, &gr, 1, GRADIENT_FILL_RECT_H);
+    r.left = 0; r.top = 96; r.right = AB_W; r.bottom = 98;
+    br = CreateSolidBrush(ACC); FillRect(dc, &r, br); DeleteObject(br);
+
+    if (ab_icon) DrawIconEx(dc, 26, 24, ab_icon, 48, 48, 0, NULL, DI_NORMAL);
+    ab_text(dc, ab_f_t, RGB(255, 255, 255), 92, 22, AB_W - 110, 32, DT_LEFT | DT_SINGLELINE | DT_VCENTER, APP_TITLE);
+    ab_text(dc, ab_f_s, RGB(255, 170, 130), 92, 56, AB_W - 110, 20, DT_LEFT | DT_SINGLELINE | DT_VCENTER,
+            ab_kind ? "Help, bug reports and project links" : "Settings utility for the Gembird MUSG-05 gaming mouse");
+
+    if (ab_kind) {
+        y = 122;
+        for (i = 0; i < 3; i++, y += 30) {
+            ab_text(dc, ab_f_l, RGB(150, 150, 158), 28, y, 130, 22, DT_LEFT | DT_SINGLELINE | DT_VCENTER, ab_link_lbl[i]);
+            ab_link[i].left = 168; ab_link[i].top = y; ab_link[i].right = AB_W - 24; ab_link[i].bottom = y + 22;
+            ab_text(dc, ab_f_v, ab_lhot == i ? RGB(255, 190, 150) : ACC, 168, y, AB_W - 168 - 24, 22,
+                    DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS, ab_link_txt[i]);
+        }
+        r.left = 28; r.right = AB_W - 28; r.top = y + 14; r.bottom = y + 15;
+        br = CreateSolidBrush(RGB(60, 28, 24)); FillRect(dc, &r, br); DeleteObject(br);
+        ab_text(dc, ab_f_n, RGB(190, 190, 196), 28, y + 28, AB_W - 56, 70, DT_LEFT | DT_WORDBREAK,
+                "More support information will be added here. Until then, please use the project page for questions, "
+                "bug reports and updates.");
+    } else {
+    y = 118;
+    for (i = 0; i < 8; i++, y += 26) {
+        COLORREF vc = RGB(235, 235, 235);
+        if (i == 4) vc = ab_mouse_ok ? RGB(120, 225, 130) : RGB(255, 150, 110);
+        ab_text(dc, ab_f_l, RGB(150, 150, 158), 28, y, 130, 22, DT_LEFT | DT_SINGLELINE | DT_VCENTER, ab_lbl[i]);
+        ab_text(dc, ab_f_v, vc, 168, y, AB_W - 168 - 24, 22,
+                DT_LEFT | DT_SINGLELINE | DT_VCENTER | (i == 7 ? DT_PATH_ELLIPSIS : DT_END_ELLIPSIS), ab_val[i]);
+    }
+    /* compatibility note, separator, description */
+    ab_text(dc, ab_f_n, RGB(165, 165, 172), 168, y - 2, AB_W - 168 - 24, 40, DT_LEFT | DT_WORDBREAK,
+            "Tested on the developer's own PC only. Other Windows versions are expected to work but have not been tested.");
+    r.left = 28; r.right = AB_W - 28; r.top = y + 50; r.bottom = y + 51;
+    br = CreateSolidBrush(RGB(60, 28, 24)); FillRect(dc, &r, br); DeleteObject(br);
+    ab_text(dc, ab_f_n, RGB(190, 190, 196), 28, y + 62, AB_W - 56, 66, DT_LEFT | DT_WORDBREAK,
+            "An independent, community-made replacement for the discontinued MUSG-05 Gaming Mouse settings program. "
+            "It talks to the mouse directly over its USB HID interface. "
+            "Not affiliated with or endorsed by Gembird or the original manufacturer.");
+
+    }
+
+    /* OK button */
+    ab_btn.left = AB_W - 24 - 120; ab_btn.right = AB_W - 24; ab_btn.top = ab_h - 24 - 32; ab_btn.bottom = ab_h - 24;
+    br = CreateSolidBrush(ab_hot ? RGB(176, 40, 22) : RGB(120, 24, 16)); FillRect(dc, &ab_btn, br); DeleteObject(br);
+    br = CreateSolidBrush(ACC); FrameRect(dc, &ab_btn, br); DeleteObject(br);
+    ab_text(dc, ab_f_l, RGB(255, 255, 255), ab_btn.left, ab_btn.top, 120, 32, DT_CENTER | DT_SINGLELINE | DT_VCENTER, "OK");
+}
+
+static LRESULT CALLBACK AboutProc(HWND h, UINT m, WPARAM w, LPARAM l)
+{
+    switch (m) {
+    case WM_ERASEBKGND: return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps);
+        HDC mem = CreateCompatibleDC(dc);
+        HBITMAP bmp = CreateCompatibleBitmap(dc, AB_W, ab_h);
+        HGDIOBJ old = SelectObject(mem, bmp);
+        ab_paint(mem);
+        BitBlt(dc, 0, 0, AB_W, ab_h, mem, 0, 0, SRCCOPY);
+        SelectObject(mem, old); DeleteObject(bmp); DeleteDC(mem);
+        EndPaint(h, &ps);
+        return 0;
+    }
+    case WM_MOUSEMOVE: {
+        POINT p; int hot; p.x = (short)LOWORD(l); p.y = (short)HIWORD(l);
+        hot = PtInRect(&ab_btn, p) ? 1 : 0;
+        if (hot != ab_hot) { ab_hot = hot; InvalidateRect(h, &ab_btn, FALSE); }
+        if (ab_kind) {
+            int k, lh = -1;
+            for (k = 0; k < 3; k++) if (PtInRect(&ab_link[k], p)) lh = k;
+            if (lh != ab_lhot) { ab_lhot = lh; InvalidateRect(h, NULL, FALSE); }
+        }
+        return 0;
+    }
+    case WM_LBUTTONUP: {
+        POINT p; p.x = (short)LOWORD(l); p.y = (short)HIWORD(l);
+        if (PtInRect(&ab_btn, p)) ab_done = 1;
+        else if (ab_kind && ab_lhot >= 0) open_url(ab_link_url[ab_lhot]);
+        return 0;
+    }
+    case WM_SETCURSOR:
+        if (LOWORD(l) == HTCLIENT) { SetCursor(LoadCursor(NULL, (ab_hot || ab_lhot >= 0) ? IDC_HAND : IDC_ARROW)); return TRUE; }
+        break;
+    case WM_KEYDOWN:
+        if (w == VK_RETURN || w == VK_ESCAPE || w == VK_SPACE) ab_done = 1;
+        return 0;
+    case WM_CLOSE: ab_done = 1; return 0;
+    }
+    return DefWindowProcA(h, m, w, l);
+}
+
+static void info_show(int kind)
+{
+    static int busy = 0;
+    MSG ms; HWND aw, owner; RECT rc, wa; int ow, oh, x, y, parent_vis;
+    if (busy) return;
+    if (!IsWindowEnabled(g_hwnd)) { show_main(); return; }
+    busy = 1;
+    ab_kind = kind; ab_h = kind ? 350 : 520;
+    ab_fill(); ab_done = 0; ab_hot = 0; ab_lhot = -1;
+    ab_f_t = mkfont(26, 1); ab_f_s = mkfont(14, 0); ab_f_l = mkfont(14, 1); ab_f_v = mkfont(14, 0); ab_f_n = mkfont(13, 0);
+    ab_icon = g_icon_path[0] ? (HICON)LoadImageA(NULL, g_icon_path, IMAGE_ICON, 48, 48, LR_LOADFROMFILE) : NULL;
+
+    rc.left = 0; rc.top = 0; rc.right = AB_W; rc.bottom = ab_h;
+    AdjustWindowRectEx(&rc, WS_POPUP | WS_CAPTION | WS_SYSMENU, FALSE, WS_EX_DLGMODALFRAME);
+    ow = rc.right - rc.left; oh = rc.bottom - rc.top;
+    parent_vis = IsWindowVisible(g_hwnd) && !IsIconic(g_hwnd);
+    owner = parent_vis ? g_hwnd : NULL;
+    if (parent_vis) GetWindowRect(g_hwnd, &wa);
+    else SystemParametersInfoA(SPI_GETWORKAREA, 0, &wa, 0);
+    x = wa.left + ((wa.right - wa.left) - ow) / 2; y = wa.top + ((wa.bottom - wa.top) - oh) / 2;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    aw = CreateWindowExA(WS_EX_DLGMODALFRAME | WS_EX_TOPMOST, "OemDrvAbout", kind ? "Support - " APP_TITLE : "About " APP_TITLE,
+                         WS_POPUP | WS_CAPTION | WS_SYSMENU, x, y, ow, oh, owner, NULL, GetModuleHandleA(NULL), NULL);
+    if (aw) {
+        if (g_ico_tray) { SendMessageA(aw, WM_SETICON, ICON_SMALL, (LPARAM)g_ico_tray); }
+        if (owner) EnableWindow(owner, FALSE);
+        ShowWindow(aw, SW_SHOW); SetForegroundWindow(aw); SetFocus(aw);
+        while (!ab_done && GetMessageA(&ms, NULL, 0, 0) > 0) { TranslateMessage(&ms); DispatchMessageA(&ms); }
+        if (owner) EnableWindow(owner, TRUE);
+        DestroyWindow(aw);
+        if (owner) SetForegroundWindow(owner);
+    }
+    DeleteObject(ab_f_t); DeleteObject(ab_f_s); DeleteObject(ab_f_l); DeleteObject(ab_f_v); DeleteObject(ab_f_n);
+    if (ab_icon) { DestroyIcon(ab_icon); ab_icon = NULL; }
+    busy = 0;
+}
+
+static void about_show(void)   { info_show(0); }
+static void support_show(void) { info_show(1); }
+
+static void open_url(const char *url)
+{
+    if ((INT_PTR)ShellExecuteA(NULL, "open", url, NULL, NULL, SW_SHOWNORMAL) <= 32)
+        set_msg("Could not open the web page - is a browser set up?");
+}
+
+static void tray_menu(void)
+{
+    POINT pt; HMENU mn; int cmd;
+    mn = CreatePopupMenu();
+    AppendMenuA(mn, MF_STRING, IDM_TRAY_CONFIG, "Configuration");
+    AppendMenuA(mn, MF_STRING, IDM_TRAY_ABOUT, "About");
+    AppendMenuA(mn, MF_SEPARATOR, 0, NULL);
+    AppendMenuA(mn, MF_STRING, IDM_TRAY_EXIT, "Exit");
+    SetMenuDefaultItem(mn, IDM_TRAY_CONFIG, FALSE);
+    GetCursorPos(&pt);
+    SetForegroundWindow(g_hwnd);                 /* so the menu closes when the user clicks elsewhere */
+    cmd = (int)TrackPopupMenu(mn, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_BOTTOMALIGN, pt.x, pt.y, 0, g_hwnd, NULL);
+    PostMessageA(g_hwnd, WM_NULL, 0, 0);
+    DestroyMenu(mn);
+    if (cmd == IDM_TRAY_CONFIG) show_main();
+    else if (cmd == IDM_TRAY_ABOUT) about_show();
+    else if (cmd == IDM_TRAY_EXIT) quit_app();
+}
+
 static void activate(int id)
 {
     if (id >= C_TAB0 && id <= C_TAB3) { drop_close(); cur_page = id - C_TAB0; msg[0] = '\0'; return; }
     if (id == C_MIN) { ShowWindow(g_hwnd, SW_MINIMIZE); return; }
-    if (id == C_EXIT) { DestroyWindow(g_hwnd); return; }
+    if (id == C_EXIT) { hide_to_tray(); return; }
+    if (id == C_SUP_GH)    { open_url(GITHUB_URL); return; }
+    if (id == C_SUP_HELP)  { support_show(); return; }
+    if (id == C_SUP_ABOUT) { about_show(); return; }
+    if (id == C_CK_START) {
+        if (startup_set(!g_startup)) {
+            g_startup = !g_startup;
+            set_msg(g_startup ? "MUSG-05 will now start with Windows, minimised to the tray"
+                              : "MUSG-05 will no longer start with Windows");
+        } else set_msg("Could not change the Windows startup setting");
+        return;
+    }
     if (id == C_MAX) { toggle_full(); return; }
     if (id == C_CK_TOP) { g_top = !g_top; settings_save(); apply_topmost(); return; }
     if (id >= C_PROF0 && id <= C_PROF6) {
@@ -2601,6 +3011,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
     if (m >= WM_MOUSEFIRST && m <= WM_RBUTTONDBLCLK) {
         x = (int)((x - g_ox) / g_sc); y = (int)((y - g_oy) / g_sc);
     }
+    if (g_wm_taskbar && m == g_wm_taskbar) { g_tray_on = 0; tray_add(); return 0; }   /* Explorer restarted */
     switch (m) {
     case WM_SIZE: view_update(); InvalidateRect(h, NULL, TRUE); return 0;
     case WM_KEYDOWN:
@@ -2703,9 +3114,20 @@ static LRESULT CALLBACK WndProc(HWND h, UINT m, WPARAM w, LPARAM l)
         if (w == 1) { KillTimer(h, 1); msg[0] = '\0'; InvalidateRect(h, NULL, FALSE); }
         else if (w == 2) poll_stage();
         else if (w == 3) { InvalidateRect(h, NULL, FALSE); if (!btn_shown()) KillTimer(h, 3); }
+        else if (w == 4) {                      /* tray icon retry (Explorer not ready yet at log-on) */
+            if (!g_tray_on) tray_add();
+            if (g_tray_on) KillTimer(h, 4);
+            else if (++g_tray_try >= 10) { KillTimer(h, 4); if (!IsWindowVisible(h)) show_main(); }
+        }
         return 0;
-    case WM_CLOSE: DestroyWindow(h); return 0;
+    case WM_TRAY:
+        if ((UINT)l == WM_LBUTTONDBLCLK) show_main();
+        else if ((UINT)l == WM_RBUTTONUP || (UINT)l == WM_CONTEXTMENU) tray_menu();
+        return 0;
+    case WM_SHOWME: show_main(); return 0;
+    case WM_CLOSE: if (g_quit) DestroyWindow(h); else hide_to_tray(); return 0;
     case WM_DESTROY:
+        tray_remove();
         if (g_back) DeleteObject(g_back);
         PostQuitMessage(0);
         return 0;
@@ -2786,8 +3208,11 @@ void ui_build_main(AppState *st)
     wc.hCursor = LoadCursor(NULL, IDC_ARROW);
     wc.lpszClassName = "OemDrvSkinMain";
     wc.style = CS_DBLCLKS;
-    if (app_locate("appico.ico", icon, sizeof(icon)) == 0)
+    if (app_locate("appico.ico", icon, sizeof(icon)) == 0) {
         wc.hIcon = (HICON)LoadImageA(NULL, icon, IMAGE_ICON, 32, 32, LR_LOADFROMFILE);
+        g_ico_tray = (HICON)LoadImageA(NULL, icon, IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), LR_LOADFROMFILE);
+        lstrcpynA(g_icon_path, icon, sizeof(g_icon_path));
+    }
     RegisterClassExA(&wc);
     wc.lpfnWndProc = DropProc; wc.lpszClassName = "OemDrvDrop"; wc.hIcon = NULL;
     wc.style = CS_DROPSHADOW;
@@ -2800,6 +3225,8 @@ void ui_build_main(AppState *st)
     RegisterClassExA(&wc);
     wc.hbrBackground = NULL;
     wc.lpfnWndProc = PopProc; wc.lpszClassName = "OemDrvPop"; wc.style = 0;
+    RegisterClassExA(&wc);
+    wc.lpfnWndProc = AboutProc; wc.lpszClassName = "OemDrvAbout"; wc.hCursor = LoadCursor(NULL, IDC_ARROW);
     RegisterClassExA(&wc);
     f_pop1 = mkfont(26, 1); f_pop2 = mkfont(40, 1);
 
@@ -2823,6 +3250,14 @@ void ui_build_main(AppState *st)
     app_log("window created (topmost=%d)", g_top);
     view_update();
     st->hwnd_main = g_hwnd;
-    ShowWindow(g_hwnd, SW_SHOW);
-    UpdateWindow(g_hwnd);
+    g_wm_taskbar = RegisterWindowMessageA("TaskbarCreated");
+    g_start_tray = (strstr(GetCommandLineA(), "/tray") != NULL);
+    tray_add();
+    if (!g_tray_on) SetTimer(g_hwnd, 4, 3000, NULL);
+    if (g_start_tray && (g_tray_on || g_tray_try == 0)) {
+        app_log("started hidden in the tray");           /* stays hidden; timer 4 shows it if no tray appears */
+    } else {
+        ShowWindow(g_hwnd, SW_SHOW);
+        UpdateWindow(g_hwnd);
+    }
 }
